@@ -1,4 +1,8 @@
+from typing import Union
+
 import networkx as nx
+import numpy as np
+import torch
 import torch.nn as nn
 from torch.nn import functional as F
 import torch.optim as optim
@@ -185,7 +189,7 @@ class ALLIN(nn.Module):
         print("\n Starting pretraining...")
         if self.speedup:
             notears = Notears(self.lambda1, self.loss_type, self.max_iter, self.h_tol, self.rho_max, self.w_threshold)
-            notears_in = (variables, data.features.clone().numpy())
+            notears_in = (variables, data.tensors[0].clone().numpy())
             notears.predict(notears_in)
             self.model_obs_mean.weight.data.copy_(
                 torch.from_numpy(notears.W_est.T))  # TODO: make un-thresholded version available
@@ -228,17 +232,17 @@ class ALLIN(nn.Module):
                 nn.init.constant_(param, 0)
 
             if self.speedup:
-                notears_in = data.features.clone().numpy()
-                assignments = self.mixture(data.features.to(self.device)).clone().detach().cpu().numpy()
+                notears_in = data.tensors[0].clone().numpy()
+                assignments = self.mixture(data.tensors[1].to(self.device)).clone().detach().cpu().numpy()
 
-                W_est = allin_linear(X=notears_in,
-                                     P=assignments,
-                                     lambda1=self.lambda1,
-                                     loss_type=self.loss_type,
-                                     max_iter=self.max_iter,
-                                     h_tol=self.h_tol,
-                                     rho_max=self.rho_max,
-                                     w_threshold=self.w_threshold)
+                W_est, _ = allin_linear(X=notears_in,
+                                        P=assignments,
+                                        lambda1=self.lambda1,
+                                        loss_type=self.loss_type,
+                                        max_iter=self.max_iter,
+                                        h_tol=self.h_tol,
+                                        rho_max=self.rho_max,
+                                        w_threshold=self.w_threshold)
 
                 W_obs_augmented, W_int_augmented = np.split(W_est, 2, axis=0)
                 W_obs = W_obs_augmented[:-1, ...]
@@ -295,44 +299,46 @@ class ALLIN(nn.Module):
 
             assignments = torch.round(probs)
             labels_batch = torch.sum(assignments * (2 ** torch.tensor(list(range(len(variables))), device=self.device)),
-                                     dim=1).squeeze().tolist()
+                                     dim=1).reshape(-1).tolist()
             labels.extend(labels_batch)
 
             probs = probs.detach().cpu().numpy()
-            targets_int = np.copy(targets)
+            targets_np = targets.cpu().numpy().astype(int)
+            targets_int = np.copy(targets_np)
             targets_int[targets_int > 0] = targets_int[targets_int > 0] - 1
-            int_probs = 1 - probs[np.arange(targets.shape[0])[:, None], targets_int[:, None]]
-            obs_probs = np.mean(probs[targets == 0], axis=1)
-            p_correct_batch = int_probs.squeeze()
-            p_correct_batch[targets == 0] = obs_probs
-            for target in set(targets.tolist()):
-                p_corr = np.sum(p_correct_batch, where=(targets == target))
+            int_probs = 1 - probs[np.arange(targets_np.shape[0]), targets_int]
+            obs_probs = np.mean(probs[targets_np == 0], axis=1)
+            p_correct_batch = int_probs.reshape(-1)
+            p_correct_batch[targets_np == 0] = obs_probs
+            for target in set(targets_np.tolist()):
+                p_corr = np.sum(p_correct_batch, where=(targets_np == target))
                 p_correct[target] += p_corr
 
             # for precision & recall
             n_int_assign += torch.sum(1 - assignments).item()
             n_int_correct += np.sum([torch.sum(assignments[targets == i + 1][..., i] == 0).item() for i in range(len(variables))])
 
-        counts = np.array([data.targets.tolist().count(i) for i in range(len(variables) + 1)])
-        p_correct = (p_correct / counts).tolist()
+        all_targets = data.tensors[2].cpu().numpy()
+        counts = np.array([all_targets.tolist().count(i) for i in range(len(variables) + 1)], dtype=float)
+        p_correct = np.divide(p_correct, counts, out=np.full_like(p_correct, np.nan), where=counts > 0).tolist()
 
-        n_int = np.count_nonzero(data.targets)
-        wandb.run.summary["Precision intv"] = n_int_correct / n_int_assign
-        wandb.run.summary["Recall intv"] = n_int_correct / n_int
+        n_int = np.count_nonzero(all_targets)
+        wandb.run.summary["Precision intv"] = n_int_correct / n_int_assign if n_int_assign > 0 else 0.0
+        wandb.run.summary["Recall intv"] = n_int_correct / n_int if n_int > 0 else 0.0
 
         if self.clustering == "observational":
-            data.targets = np.zeros(len(labels))  # one cluster would be optimal
+            all_targets = np.zeros(len(labels))  # one cluster would be optimal
 
         for i, p in enumerate(p_correct):
             wandb.run.summary[f"p_{dist_keys[i]}"] = p
 
         try:
-            wandb.run.summary["ARI"] = sklearn.metrics.adjusted_rand_score(data.targets, labels)
+            wandb.run.summary["ARI"] = sklearn.metrics.adjusted_rand_score(all_targets, labels)
         except:
             pass
 
         try:
-            wandb.run.summary["AMI"] = sklearn.metrics.adjusted_mutual_info_score(data.targets, labels)
+            wandb.run.summary["AMI"] = sklearn.metrics.adjusted_mutual_info_score(all_targets, labels)
         except:
             pass
 
@@ -673,7 +679,7 @@ class ALLIN_double(nn.Module):
 
         if self.speedup:
             notears = Notears(self.lambda1, self.loss_type, self.max_iter, self.h_tol, self.rho_max, self.w_threshold)
-            notears_in = (variables, data.features.clone().numpy())
+            notears_in = (variables, data.tensors[0].clone().numpy())
             notears.predict(notears_in)
             self.model_obs_mean.weight.data.copy_(torch.from_numpy(notears.W_est.T))  # TODO: make un-thresholded version available
         else:
@@ -705,17 +711,17 @@ class ALLIN_double(nn.Module):
             # relearn weights
             print("\n Adjusting weights...")
             if self.speedup:
-                notears_in = data.features.clone().numpy()
-                assignments = (1 - self.mixture1(data.features.to(self.device)) * self.mixture2(data.features.to(self.device))).clone().detach().cpu().numpy()
+                notears_in = data.tensors[0].clone().numpy()
+                assignments = (1 - self.mixture1(data.tensors[1].to(self.device)) * self.mixture2(data.tensors[1].to(self.device))).clone().detach().cpu().numpy()
 
-                W_est = allin_linear(X=notears_in,
-                                     P=assignments,
-                                     lambda1=self.lambda1,
-                                     loss_type=self.loss_type,
-                                     max_iter=self.max_iter,
-                                     h_tol=self.h_tol,
-                                     rho_max=self.rho_max,
-                                     w_threshold=self.w_threshold)
+                W_est, _ = allin_linear(X=notears_in,
+                                        P=assignments,
+                                        lambda1=self.lambda1,
+                                        loss_type=self.loss_type,
+                                        max_iter=self.max_iter,
+                                        h_tol=self.h_tol,
+                                        rho_max=self.rho_max,
+                                        w_threshold=self.w_threshold)
 
                 W_obs_augmented, W_int_augmented = np.split(W_est, 2, axis=0)
                 W_obs = W_obs_augmented[:-1, ...]
@@ -764,35 +770,37 @@ class ALLIN_double(nn.Module):
 
             assignments = torch.round(probs)
             labels_batch = torch.sum(assignments * (2 ** torch.tensor(list(range(len(variables))), device=self.device)),
-                                     dim=1).squeeze().tolist()
+                                     dim=1).reshape(-1).tolist()
             labels.extend(labels_batch)
 
             probs = probs.detach().cpu().numpy()
-            targets_int = np.copy(targets)
+            targets_np = targets.cpu().numpy().astype(int)
+            targets_int = np.copy(targets_np)
             targets_int[targets_int > 0] = targets_int[targets_int > 0] - 1
-            int_probs = 1 - probs[np.arange(targets.shape[0])[:, None], targets_int[:, None]]
-            obs_probs = np.mean(probs[targets == 0], axis=1)
-            p_correct_batch = int_probs.squeeze()
-            p_correct_batch[targets == 0] = obs_probs
-            for target in set(targets.tolist()):
-                p_corr = np.sum(p_correct_batch, where=(targets == target))
+            int_probs = 1 - probs[np.arange(targets_np.shape[0]), targets_int]
+            obs_probs = np.mean(probs[targets_np == 0], axis=1)
+            p_correct_batch = int_probs.reshape(-1)
+            p_correct_batch[targets_np == 0] = obs_probs
+            for target in set(targets_np.tolist()):
+                p_corr = np.sum(p_correct_batch, where=(targets_np == target))
                 p_correct[target] += p_corr
 
-        counts = np.array([data.targets.tolist().count(i) for i in range(np.max(data.targets) + 1)])
-        p_correct = (p_correct / counts).tolist()
+        all_targets = data.tensors[2].cpu().numpy()
+        counts = np.array([all_targets.tolist().count(i) for i in range(len(variables) + 1)], dtype=float)
+        p_correct = np.divide(p_correct, counts, out=np.full_like(p_correct, np.nan), where=counts > 0).tolist()
         if self.clustering == "observational":
-            data.targets = np.zeros(len(labels))  # one cluster would be optimal
+            all_targets = np.zeros(len(labels))  # one cluster would be optimal
 
         for i, p in enumerate(p_correct):
             wandb.run.summary[f"p_{dist_keys[i]}"] = p
 
         try:
-            wandb.run.summary["ARI"] = sklearn.metrics.adjusted_rand_score(data.targets, labels)
+            wandb.run.summary["ARI"] = sklearn.metrics.adjusted_rand_score(all_targets, labels)
         except:
             pass
 
         try:
-            wandb.run.summary["AMI"] = sklearn.metrics.adjusted_mutual_info_score(data.targets, labels)
+            wandb.run.summary["AMI"] = sklearn.metrics.adjusted_mutual_info_score(all_targets, labels)
         except:
             pass
 

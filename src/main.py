@@ -5,8 +5,11 @@ from hydra.utils import instantiate
 import sklearn
 
 import os
-if os.path.split(os.getcwd())[-1] != 'src':
-    os.chdir('../src')
+import sys
+
+SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
 
 from utils import get_device
 from data_generation.generate_data import generate_data
@@ -17,7 +20,7 @@ from data_generation.causal_graphs.graph_utils import dag_to_mec, get_root_nodes
 from data_generation.causal_graphs.graph_generation import generate_continuous_graph, generate_random_dag
 
 
-@hydra.main(config_path="./config", config_name="config")
+@hydra.main(version_base="1.3", config_path="./config", config_name="config")
 def predict_graphs(cfg: DictConfig) -> float:
     """Executes a causal discovery algorithm on synthetic graph data, sampled from a specified number of random graphs.
     The following causal discovery algorithms are supported:
@@ -110,6 +113,13 @@ def predict_graphs(cfg: DictConfig) -> float:
             ### CAUSAL DISCOVERY ###
             ########################
 
+            if (
+                cfg.clustering.name != "None"
+                and "mixture_model" in cfg.causal_discovery.model
+                and "n_input" in cfg.causal_discovery.model.mixture_model
+            ):
+                cfg.causal_discovery.model.mixture_model.n_input = int(clusterer.memberships_.shape[1])
+
             cd_model = instantiate(cfg.causal_discovery.model)
             cd_input = prepare_data(cfg=cfg,
                                     features=features,
@@ -120,9 +130,14 @@ def predict_graphs(cfg: DictConfig) -> float:
             pred_graph = cd_model.predict(cd_input)
 
             # logging (causal discovery performance)
-            metrics.log_cd_metrics(true_graph, pred_graph)
+            cd_metrics = metrics.log_cd_metrics(pred_graph=pred_graph, target_graph=true_graph)
             plot_graph(pred_graph, f"{cfg.causal_discovery.name} {cfg.clustering.name}")
-            shds.append(wandb.run.summary["SHD"])
+            shds.append(cd_metrics["SHD"])
+            print(
+                f"Seed {seed} | SHD: {cd_metrics['SHD']:.1f} | "
+                f"FP: {cd_metrics['FP']:.1f} | FN: {cd_metrics['FN']:.1f} | "
+                f"Undirected: {cd_metrics['Undirected']:.1f}"
+            )
 
             # TODO: move to ALLIN training
             ''' 
@@ -154,7 +169,9 @@ def predict_graphs(cfg: DictConfig) -> float:
 
             wandb.finish()
 
-    return sum(shds) / len(shds)
+    mean_shd = sum(shds) / len(shds)
+    print(f"Mean SHD over {len(shds)} seed(s): {mean_shd:.2f}")
+    return mean_shd
 
 
 if __name__ == '__main__':

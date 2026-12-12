@@ -170,6 +170,17 @@ cython_debug/
 # wandb
 wandb/
 
+# Hydra outputs
+outputs/
+multirun/
+
+# Optuna databases
+*.db
+
+# Generated run artifacts (keep docs/ PDFs tracked)
+src/*.pdf
+src/*.txt
+
 # R
 .Rhistory
 .RData

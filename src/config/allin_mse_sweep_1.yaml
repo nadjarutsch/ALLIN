@@ -9,7 +9,7 @@ causal_discovery:
     max_steps: 5
 wandb:
   project: allin
-  entity: nadjarutsch
+  entity: null
   group: Hparam sweeps
 graph:
   num_vars: 10

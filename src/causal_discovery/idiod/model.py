@@ -22,7 +22,6 @@ from causal_discovery.notears_model import NotearsAdv
 from causal_discovery.notears.linear import allin_linear
 from causal_discovery.notears.linear import allin_linear_adv
 
-#import matplotlib; matplotlib.use("TkAgg")     # does not work on Snellius
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 
@@ -58,7 +57,8 @@ class IDIOD(nn.Module):
                  fix_bias=False,
                  speedup=True,
                  auto_thresh=False,
-                 alpha=0.01):
+                 alpha=0.01,
+                 early_stopping=False):
         super().__init__()
         self.lambda1 = lambda1
         self.loss_type = loss_type
@@ -86,6 +86,7 @@ class IDIOD(nn.Module):
         self.speedup = speedup
         self.auto_thresh = auto_thresh
         self.alpha = alpha
+        self.early_stopping = early_stopping
 
         # models
         self.loss = loss_dict['mse']
@@ -186,27 +187,10 @@ class IDIOD(nn.Module):
         Ws = []
         best_iter = 0
 
-        for iter in range(self.max_steps):
+        for step_idx in range(self.max_steps):
             # learn distribution assignments
             print("\n Searching for interventional data...")
-        #    means_intv = self.model_int(all_feats)
-        #    means_obs = self.model_obs_threshold(all_feats)
 
-        #    vars_intv = torch.sum((1 - probs) * (all_feats - means_intv)**2, dim=0) / torch.sum(1 - probs, dim=0)
-        #    vars_obs = torch.sum(probs * (all_feats - means_obs)**2, dim=0) / torch.sum(probs, dim=0)
-
-        #    self.mix_coeff_obs = torch.mean(probs, dim=0)
-        #    ll_intv = torch.exp(- 1/2 * (all_feats - means_intv)**2 / 1)# / torch.sqrt(vars_intv)
-        #    ll_obs = torch.exp(- 1/2 * (all_feats - means_obs)**2 / 1) #/ torch.sqrt(vars_obs)
-
-        #    probs = (self.mix_coeff_obs * ll_obs / (self.mix_coeff_obs * ll_obs + (1 - self.mix_coeff_obs) * ll_intv)).detach()
-        #    assignments = torch.round(probs)
-
-        #    assignments_em.append(assignments)
-
-
-
-            probs = self.mixture(data.tensors[1].to(self.device)).clone().detach().cpu().numpy()
             if not isinstance(self.mixture, IdentityMixture):
                 optimizer_mix = optim.Adam(self.mixture.parameters(), lr=self.lr)
                 rho, alpha, h = self.optimize_lagrangian(dataloader=dataloader,
@@ -220,23 +204,23 @@ class IDIOD(nn.Module):
             # relearn weights
             print("\n Adjusting weights...")
 
-            probs = self.mixture(data.tensors[1].to(self.device)).clone().detach()#.cpu().numpy()
+            probs = self.mixture(data.tensors[1].to(self.device)).clone().detach()
 
             assignments = torch.round(probs)
             assignments_mlp.append(assignments)
 
             notears_in = data.tensors[0].clone().numpy()
 
-
+            train_loss = None
             if self.auto_thresh:
                 W_est = allin_linear_adv(X=notears_in,
-                                     P=assignments.cpu().numpy(),
-                                     lambda1=self.lambda1,
-                                     loss_type=self.loss_type,
-                                     max_iter=self.max_iter,
-                                     h_tol=self.h_tol,
-                                     rho_max=self.rho_max,
-                                     thresh=self.alpha)
+                                         P=assignments.cpu().numpy(),
+                                         lambda1=self.lambda1,
+                                         loss_type=self.loss_type,
+                                         max_iter=self.max_iter,
+                                         h_tol=self.h_tol,
+                                         rho_max=self.rho_max,
+                                         thresh=self.alpha)
             else:
                 W_est, train_loss = allin_linear(X=notears_in,
                                                  P=probs.cpu().numpy(),
@@ -258,18 +242,21 @@ class IDIOD(nn.Module):
             self.model_int.bias.data.copy_(torch.from_numpy(bias_int).squeeze())
 
             Ws.append(self.model_obs.weight[:self.d, ...].detach().cpu().numpy().T)
-            train_losses.append(train_loss)
-            if train_losses[-1] < train_losses[best_epoch]:
-                best_epoch = iter
-                patience = 0
-            else:
-                patience += 1
+            if self.early_stopping and train_loss is not None:
+                train_losses.append(train_loss)
+                if step_idx == 0 or train_losses[-1] < train_losses[best_iter]:
+                    best_iter = step_idx
+                    patience = 0
+                else:
+                    patience += 1
 
-            if patience == 3:
-                break
+                if patience == 3:
+                    break
 
-        W_est = Ws[best_epoch]
-        #W_est = self.model_obs.weight[:self.d, ...].detach().cpu().numpy().T
+        if Ws:
+            W_est = Ws[best_iter] if (self.early_stopping and train_losses) else Ws[-1]
+        else:
+            W_est = self.model_obs.weight[:self.d, ...].detach().cpu().numpy().T
         if self.save_w_est:
             np.savetxt(f'{self.name}_{self.clustering}_seed_{self.seed}.txt', W_est)
         if not self.auto_thresh:
@@ -306,7 +293,7 @@ class IDIOD(nn.Module):
 
             assignments = torch.round(probs)
             labels_batch = torch.sum(assignments * (2 ** torch.tensor(list(range(len(variables))), device=self.device)),
-                                     dim=1).squeeze().tolist()
+                                     dim=1).reshape(-1).tolist()
             labels.extend(labels_batch)
 
             # for precision & recall
@@ -314,22 +301,23 @@ class IDIOD(nn.Module):
             n_int_correct += np.sum([torch.sum(assignments[targets == i+1][..., i] == 0).item() for i in range(len(variables))])
 
             probs = probs.detach().cpu().numpy()
-            targets_int = np.copy(targets)
+            targets_np = targets.cpu().numpy().astype(int)
+            targets_int = np.copy(targets_np)
             targets_int[targets_int > 0] = targets_int[targets_int > 0] - 1
-            int_probs = 1 - probs[np.arange(targets.shape[0])[:, None], targets_int[:, None]]
-            obs_probs = np.mean(probs[targets == 0], axis=1)
-            p_correct_batch = int_probs.squeeze()
-            p_correct_batch[targets == 0] = obs_probs
-            for target in set(targets.tolist()):
-                p_corr = np.sum(p_correct_batch, where=(targets == target))
+            int_probs = 1 - probs[np.arange(targets_np.shape[0]), targets_int]
+            obs_probs = np.mean(probs[targets_np == 0], axis=1)
+            p_correct_batch = int_probs.reshape(-1)
+            p_correct_batch[targets_np == 0] = obs_probs
+            for target in set(targets_np.tolist()):
+                p_corr = np.sum(p_correct_batch, where=(targets_np == target))
                 p_correct[target] += p_corr
 
-        counts = np.array([data.tensors[2].tolist().count(i) for i in range(len(variables) + 1)])
-        p_correct = (p_correct / counts).tolist()
+        counts = np.array([data.tensors[2].tolist().count(i) for i in range(len(variables) + 1)], dtype=float)
+        p_correct = np.divide(p_correct, counts, out=np.full_like(p_correct, np.nan), where=counts > 0).tolist()
 
         n_int = np.count_nonzero(data.tensors[2])
-        wandb.run.summary["Precision intv"] = n_int_correct / n_int_assign
-        wandb.run.summary["Recall intv"] = n_int_correct / n_int
+        wandb.run.summary["Precision intv"] = n_int_correct / n_int_assign if n_int_assign > 0 else 0.0
+        wandb.run.summary["Recall intv"] = n_int_correct / n_int if n_int > 0 else 0.0
 
         for i, p in enumerate(p_correct):
             wandb.run.summary[f"p_{dist_keys[i]}"] = p

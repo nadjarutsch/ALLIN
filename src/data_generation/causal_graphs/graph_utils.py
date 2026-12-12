@@ -1,7 +1,9 @@
 import numpy as np
-import causaldag
 import networkx as nx
 import random
+from causallearn.graph.Dag import Dag
+from causallearn.graph.GraphNode import GraphNode
+from causallearn.utils.DAG2CPDAG import dag2cpdag
 
 
 def get_interventional_graph(graph, int_idx=-1):
@@ -39,10 +41,20 @@ def add_context_vars(graph, n, vars, confounded):
     return graph
 
 def dag_to_mec(graph):
-    adj_matrix, var_lst = causaldag.DAG.from_nx(graph).cpdag().to_amat()
-    mapping = dict(zip(range(len(var_lst)), var_lst))
-    mec = nx.from_numpy_array(adj_matrix, create_using=nx.DiGraph)
-    return nx.relabel_nodes(mec, mapping)
+    node_list = list(graph.nodes())
+    nodes = [GraphNode(str(n)) for n in node_list]
+    idx = {n: i for i, n in enumerate(node_list)}
+    dag = Dag(nodes)
+    for u, v in graph.edges():
+        dag.add_directed_edge(nodes[idx[u]], nodes[idx[v]])
+    cpdag = dag2cpdag(dag)
+    mec = nx.DiGraph()
+    mec.add_nodes_from(node_list)
+    for i, u in enumerate(node_list):
+        for j, v in enumerate(node_list):
+            if cpdag.graph[i, j] == -1:
+                mec.add_edge(u, v)
+    return mec
 
 
 def adj_matrix_to_edges(adj_matrix):
@@ -60,7 +72,7 @@ def edges_to_adj_matrix(edges, num_vars):
     """
     if not isinstance(edges, np.ndarray):
         edges = np.array(edges)
-    adj_matrix = np.zeros((num_vars, num_vars), dtype=np.bool)
+    adj_matrix = np.zeros((num_vars, num_vars), dtype=bool)
     if edges.shape[0] > 0:
         adj_matrix[edges[:, 0], edges[:, 1]] = True
     return adj_matrix

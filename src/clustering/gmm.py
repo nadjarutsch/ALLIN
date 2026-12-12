@@ -7,17 +7,15 @@ from sklearn.mixture import GaussianMixture
 from clustering.utils import labels_to_one_hot
 
 
-class GMM(GaussianMixture):
-    """Gaussian Mixture Model from scikit-learn with extended fit method.
+class GMM:
+    """Gaussian Mixture Model wrapper around scikit-learn's GaussianMixture.
 
-    Representation of a Gaussian mixture model probability distribution. This class allows to estimate the parameters of
-    a Gaussian mixture distribution. The fit method of the scikit-learn class is extended such that hard cluster labels
-    and one-hot encoded cluster memberships are stored in an instance and can be accessed as attributes.
+    Fits a Gaussian mixture distribution and stores both hard cluster labels
+    (`labels_`) and one-hot encoded cluster memberships (`memberships_`).
 
     Attributes:
         labels_: Cluster labels, size M x 1.
         memberships_: One-hot encoded cluster memberships, size M x n_clusters.
-        attributes of the GaussianMixture class by scikit-learn
     """
 
     def __init__(self, n_clusters: int, random_state: int):
@@ -27,7 +25,9 @@ class GMM(GaussianMixture):
             n_clusters: Number of mixture components used to fit the Gaussian Mixture Model.
             random_state: Random seed used for model initialization.
         """
-        super().__init__(n_components=n_clusters, random_state=random_state)
+        self.n_clusters = n_clusters
+        self.random_state = random_state
+        self.model = GaussianMixture(n_components=n_clusters, random_state=random_state)
 
         self.labels_ = None
         self.memberships_ = None
@@ -42,10 +42,9 @@ class GMM(GaussianMixture):
         Returns:
              self: The fitted mixture model.
         """
+        self.model.fit(data, y)
 
-        super().fit(data, y)
-
-        self.labels_ = self.predict(data)
+        self.labels_ = self.model.predict(data)
         self.memberships_ = labels_to_one_hot(self.labels_[self.labels_ >= 0], np.max(self.labels_) + 1)
 
         return self

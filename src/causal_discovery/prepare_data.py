@@ -38,14 +38,17 @@ def prepare_data(cfg: DictConfig,
     if cfg.normalize:
         features = features / torch.std(features, dim=0, keepdim=True)
 
-    if "IDIOD" in cfg.causal_discovery.name:
+    if "IDIOD" in cfg.causal_discovery.name or "ALLIN" in cfg.causal_discovery.name:
         mixture_in = features.clone() if cfg.clustering.name == "None" else torch.from_numpy(memberships).float()
         return variables, TensorDataset(features, mixture_in, target_labels)
 
     elif cfg.causal_discovery.name == "PC":
-        data = np.concatenate((features.clone.numpy(), memberships.clone.numpy()), axis=1, dtype=np.double)
+        if cfg.clustering.name == "None":
+            data = features.clone().numpy().astype(np.double)
+        else:
+            data = np.concatenate((features.clone().numpy(), np.asarray(memberships)), axis=1, dtype=np.double)
 
-        if cfg.causal_discovery.background_knowledge:
+        if cfg.causal_discovery.background_knowledge and cfg.clustering.name != "None":
             bk = BackgroundKnowledge()
             bk.add_forbidden_by_pattern(".*", "I_.*")   # context variables can not be caused by any other variables
         else:

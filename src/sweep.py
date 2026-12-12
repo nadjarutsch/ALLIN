@@ -1,14 +1,17 @@
-from main import main
+import argparse
+import os
+import sys
+
+SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+from main import predict_graphs
 
 from omegaconf import OmegaConf, DictConfig
 import optuna
 from hydra import compose, initialize
 import hydra
-
-import argparse
-import os
-if os.path.split(os.getcwd())[-1] != 'src':
-    os.chdir('../src')
 
 
 def objective(trial, args):
@@ -23,7 +26,7 @@ def objective(trial, args):
     for seed in range(50, 70):
         cfg.start_seed = seed
         cfg.end_seed = seed + 1
-        shds.append(main(cfg))
+        shds.append(predict_graphs(cfg))
         hydra.core.global_hydra.GlobalHydra.instance().clear()
         trial.report(shds[-1], step=seed)
         if trial.should_prune():

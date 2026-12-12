@@ -307,13 +307,8 @@ def allin_linear(X, P, lambda1, loss_type, max_iter=100, h_tol=1e-8, rho_max=1e+
         if h <= h_tol or rho >= rho_max:
             break
 
-    w_est_obs, rho, alpha, h = np.zeros(2 * d * d), 1.0, 0.0, np.inf  # double w_est into (w_pos, w_neg)
-    w_est_obs_augm = np.concatenate((w_est_obs, np.zeros(2 * d)))
-    w_est_int = np.zeros(2 * d * d)
-    w_est_int_augm = np.concatenate((w_est_int, np.zeros(2 * d)))
-    train_loss, _ = _func(np.concatenate((w_est_obs_augm, w_est_int_augm)), plot=True)  # for plotting
+    train_loss, _ = _func(w_est)
     W_est = _adj(w_est)
-   # W_est[np.abs(W_est) < w_threshold] = 0
     return W_est, train_loss
 
 

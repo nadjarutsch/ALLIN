@@ -8,7 +8,7 @@ causal_discovery:
     w_threshold: 0.3
 wandb:
   project: allin
-  entity: nadjarutsch
+  entity: null
   group: Hparam sweeps
 graph:
   num_vars: 10

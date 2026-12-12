@@ -2,10 +2,13 @@ defaults:
   - causal_discovery: idiod
   - clustering: none
   - _self_
+hydra:
+  job:
+    chdir: True
 wandb:
   project: allin
-  entity: nadjarutsch
-  group: em
+  entity: null
+  group: default
 graph:
   num_vars: 10
   structure: random
