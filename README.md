@@ -5,7 +5,7 @@
 Official codebase for the MSc Artificial Intelligence thesis:
 
 > **Joint Intervention Detection and Causal Discovery**  
-> Nadja Rutsch — Informatics Institute (IvI) & QUVA Deep Vision Lab, University of Amsterdam (2023)  
+> Nadja Rutsch, University of Amsterdam (2023)  
 > Supervised by Phillip Lippe and Dr. Sara Magliacane  
 > 📄 [Read the thesis (PDF)](docs/RutschN_Joint_Intervention_Detection_and_Causal_Discovery.pdf)
 
